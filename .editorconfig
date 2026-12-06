@@ -5,3 +5,6 @@ dotnet_diagnostic.CA2211.severity = warning
 
 # Naming rule violation (https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/style-rules/naming-rules#rule-id-ide1006-naming-rule-violation)
 dotnet_diagnostic.IDE1006.severity = warning
+
+# HookGen0004: Referenced type is in an assembly that is not publicized
+dotnet_diagnostic.HookGen0004.severity = none
