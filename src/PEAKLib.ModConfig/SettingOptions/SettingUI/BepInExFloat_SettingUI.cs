@@ -20,7 +20,69 @@ public class BepInExFloat_SettingUI : FloatSettingUI
         ScootAndScaleSlider();
         AddDefaultButton();
 
-        base.Setup(setting, settingHandler);
+        if (setting is FloatSetting floatSetting)
+        {
+            RegisterSettingListener(setting);
+            _displayType = floatSetting.GetDisplayType();
+            slider.maxValue = floatSetting.MaxValue;
+            slider.minValue = floatSetting.MinValue;
+            slider.value = floatSetting.Value;
+            inputField.SetTextWithoutNotify(GetFormattedStringFromFloat(floatSetting.Value));
+            inputField.onValueChanged.AddListener(OnChanged);
+            slider.onValueChanged.AddListener(OnSliderChanged);
+        }
+
+        void OnChanged(string str)
+        {
+            if (str.Contains("%"))
+            {
+                str = str.Replace("%", "");
+            }
+
+            if (float.TryParse(str, out var result))
+            {
+                float num = result;
+                if (_displayType == FloatSetting.DisplayType.Percentage)
+                {
+                    num = result * 0.01f;
+                }
+                else if (_displayType == FloatSetting.DisplayType.HalfPercentage)
+                {
+                    num = result * 0.02f;
+                }
+
+                inputField.SetTextWithoutNotify(GetFormattedStringFromString(str));
+
+                slider.SetValueWithoutNotify(num);
+                floatSetting.SetValue(num, settingHandler, fromUI: true);
+            }
+        }
+
+        void OnSliderChanged(float value)
+        {
+            value = Mathf.Clamp(value, floatSetting.MinValue, floatSetting.MaxValue);
+            inputField.SetTextWithoutNotify(GetFormattedStringFromFloat(value));
+            floatSetting.SetValue(value, settingHandler, fromUI: true);
+        }
+    }
+
+    public string GetFormattedStringFromString(string original)
+    {
+        // We just don't fuck up the formatting so the formatting doesn't get fucked.
+        return original;
+    }
+
+    public string GetFormattedStringFromFloat(float value)
+    {
+        if (_displayType == FloatSetting.DisplayType.Number)
+        {
+            // Also here we don't touch the formatting.
+            return value.ToString();
+        }
+
+        // Our class probably doesn't support other types than DisplayType.Number
+        // but whatever, let's pretend to handle that case here.
+        return GetFormattedString(value);
     }
 
     private void ScootAndScaleSlider()
