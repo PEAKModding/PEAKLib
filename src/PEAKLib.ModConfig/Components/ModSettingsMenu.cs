@@ -27,7 +27,7 @@ internal class ModSettingsMenu : MonoBehaviour
 
     private Coroutine? m_fadeInCoroutine;
 
-    private string search = "";
+    private SettingsSearch search = new("");
     private string? selectedSection;
     private string selectedMod = "";
     public PeakHorizontalTabs SectionTabController { get; set; } = null!;
@@ -45,7 +45,7 @@ internal class ModSettingsMenu : MonoBehaviour
 
     public void SetSearch(string query)
     {
-        search = query;
+        search = new SettingsSearch(query);
         ShowSettings();
     }
 
@@ -102,9 +102,7 @@ internal class ModSettingsMenu : MonoBehaviour
                 setting is not IConditionalSetting conditional || conditional.ShouldShow()
             )
             .Where(MatchesFilter)
-            .Where(setting =>
-                setting.GetDisplayName().Contains(search, StringComparison.OrdinalIgnoreCase)
-            )
+            .Where(search.Matches)
             .ToLookup(setting => setting.GetCategory());
 
         // Resolve both selections before notifying TABS. Select also calls OnSelected
