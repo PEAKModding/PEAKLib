@@ -14,12 +14,6 @@ namespace PEAKLib.ModConfig.Components;
 
 internal class ModSettingsMenu : MonoBehaviour
 {
-    private void OnEnable()
-    {
-        if (ModTabs != null)
-            ShowSettings();
-    }
-
     internal static ModSettingsMenu Instance { get; private set; } = null!;
 
     public ModdedSettingsTABS ModTabs { get; set; } = null!;
@@ -37,7 +31,6 @@ internal class ModSettingsMenu : MonoBehaviour
     private string? selectedSection;
     private string selectedMod = "";
     public PeakHorizontalTabs SectionTabController { get; set; } = null!;
-    public PeakHorizontalTabs ModTabController { get; set; } = null!;
 
     internal PeakChildPage MainPage = null!;
     internal PeakDropdown FilterDropdown { get; set; } = null!;
@@ -81,7 +74,7 @@ internal class ModSettingsMenu : MonoBehaviour
         ShowSettings();
     }
 
-    private void ShowSettings()
+    internal void ShowSettings()
     {
         if (!isActiveAndEnabled)
             return;
@@ -116,7 +109,7 @@ internal class ModSettingsMenu : MonoBehaviour
 
         // Resolve both selections before notifying TABS. Select also calls OnSelected
         // when the current tab is reselected.
-        var mod = SelectVisibleTab(ModTabController, selectedMod, matches.Contains);
+        var mod = SelectVisibleTab(ModTabs.buttons, selectedMod, matches.Contains);
         if (mod == null)
         {
             foreach (var tab in SectionTabController.Tabs)
@@ -128,10 +121,11 @@ internal class ModSettingsMenu : MonoBehaviour
             selectedSection = null;
         selectedMod = mod.category;
         ModTabs.Select(mod);
+        ModTabs.ScrollToSelection();
 
         var sections = matches[selectedMod].ToLookup(item => item.ConfigBase.Definition.Section);
         UpdateSectionTabs(selectedMod);
-        var section = SelectVisibleTab(SectionTabController, selectedSection, sections.Contains);
+        var section = SelectVisibleTab(SectionTabs.buttons, selectedSection, sections.Contains);
         if (section == null)
             return;
 
@@ -193,21 +187,21 @@ internal class ModSettingsMenu : MonoBehaviour
     }
 
     private static ModdedTABSButton? SelectVisibleTab(
-        PeakHorizontalTabs controller,
+        List<ModdedTABSButton> buttons,
         string? current,
         Func<string, bool> matches
     )
     {
-        GameObject? selected = null;
-        foreach (var tab in controller.Tabs)
+        ModdedTABSButton? selected = null;
+        foreach (var tab in buttons)
         {
             bool visible = matches(tab.name);
-            tab.SetActive(visible);
+            tab.gameObject.SetActive(visible);
             if (visible && (selected == null || tab.name == current))
                 selected = tab;
         }
 
-        return selected?.GetComponent<ModdedTABSButton>();
+        return selected;
     }
 
     private static string GetKeyValue(IBepInExProperty item)

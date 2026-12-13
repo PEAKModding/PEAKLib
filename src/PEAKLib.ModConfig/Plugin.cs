@@ -92,12 +92,6 @@ public partial class ModConfigPlugin : BaseUnityPlugin
             if (mainMenuHandler != null) // we are on main menu, create a background
                 modSettingsPage.CreateBackground(new Color(0, 0, 0, 0.8667f));
 
-            modSettingsPage.SetOnOpen(() =>
-            {
-                //Double check if any config items have been created since initialization
-                ProcessModEntries();
-            });
-
             var headerContainer = new GameObject("Header")
                 .ParentTo(modSettingsPage)
                 .AddComponent<PeakElement>()
@@ -137,6 +131,12 @@ public partial class ModConfigPlugin : BaseUnityPlugin
 
             var settingsMenu = content.gameObject.AddComponent<ModSettingsMenu>();
             settingsMenu.MainPage = modSettingsPage;
+            modSettingsPage.SetOnOpen(() =>
+            {
+                ProcessModEntries();
+                settingsMenu.ModTabs.SyncMods();
+                settingsMenu.ShowSettings();
+            });
 
             settingsMenu.FilterDropdown = MenuAPI
                 .CreateDropdown("Settings Filter", settingsMenu.transform)
@@ -167,56 +167,36 @@ public partial class ModConfigPlugin : BaseUnityPlugin
 
             modSettingsPage.SetBackButton(backButton.GetComponent<Button>()); // sadly backButton.Button doesn't work cause Awake have not being called yet
 
-            var horizontalTabs = new GameObject("TABS")
-                .ParentTo(content)
-                .AddComponent<PeakHorizontalTabs>();
-            // PeakHorizontalTabs already uses vanilla's top stretch anchors and 40-unit height.
-            // Inset only the left edge for the label; keep the right edge inside Content.
-            horizontalTabs.RectTransform.offsetMin = new Vector2(110f, -40f);
-            horizontalTabs.RectTransform.offsetMax = Vector2.zero;
+            var modList = MenuAPI
+                .CreateScrollableContent("ModList")
+                .ParentTo(modSettingsPage)
+                .SetAnchorMin(Vector2.zero)
+                .SetAnchorMax(Vector2.up)
+                .SetOffsetMin(new(48f, 31f))
+                .SetOffsetMax(new(385f, -325f));
+            settingsMenu.ModTabs = modList.gameObject.AddComponent<ModdedSettingsTABS>();
+            settingsMenu.ModTabs.SettingsMenu = settingsMenu;
 
-            var modTabsLabel = MenuAPI.CreateText("MODS").ParentTo(content).SetPosition(new(4, 10));
-
-            var sectionTabsLabel = MenuAPI
-                .CreateText("SECTIONS")
-                .ParentTo(content)
-                .SetPosition(new(4, -50));
+            MenuAPI.CreateText("SECTIONS").ParentTo(content).SetPosition(new(4, 5));
 
             var sectionTabs = new GameObject("SectionTabs")
                 .ParentTo(content)
                 .AddComponent<PeakHorizontalTabs>();
-            sectionTabs.RectTransform.offsetMin = new Vector2(175f, -95f);
-            sectionTabs.RectTransform.offsetMax = new Vector2(0, -55f);
-
-            var moddedSettingsTABS = horizontalTabs.gameObject.AddComponent<ModdedSettingsTABS>();
-            moddedSettingsTABS.SettingsMenu = settingsMenu;
+            sectionTabs.RectTransform.offsetMin = new Vector2(175f, -40f);
+            sectionTabs.RectTransform.offsetMax = Vector2.zero;
 
             var modSectionTABS = sectionTabs.gameObject.AddComponent<ModdedSettingsSectionTABS>();
             modSectionTABS.SettingsMenu = settingsMenu;
-            settingsMenu.ModTabController = horizontalTabs;
             settingsMenu.SectionTabController = sectionTabs;
 
             var tabContent = MenuAPI
                 .CreateScrollableContent("TabContent")
                 .ParentTo(content)
                 .ExpandToParent()
-                // Vanilla's settings parent reserves 61.85 units above the list;
-                // round to 62 and add 55 for our extra section tab row.
-                .SetOffsetMax(new Vector2(0, -117f));
+                .SetOffsetMax(new Vector2(0, -62f));
 
             settingsMenu.Content = tabContent.Content;
-            settingsMenu.ModTabs = moddedSettingsTABS;
             settingsMenu.SectionTabs = modSectionTABS;
-
-            foreach (var mod in ModSectionNames.SectionNames)
-            {
-                var modName = mod.ModName;
-                var tabButton = horizontalTabs.AddTab(modName);
-                var moddedButton = tabButton.AddComponent<ModdedTABSButton>();
-                moddedButton.category = modName;
-                moddedButton.text = tabButton.GetComponentInChildren<TextMeshProUGUI>();
-                moddedButton.SelectedGraphic = tabButton.transform.Find("Selected").gameObject;
-            }
 
             var modSettingsButton = MenuAPI
                 .CreatePauseMenuButton("MOD SETTINGS")
