@@ -10,6 +10,7 @@ internal class ModdedSettingsTABS : TABS<ModdedTABSButton>
     public override void OnSelected(ModdedTABSButton button)
     {
         ThrowHelper.ThrowIfFieldNull(SettingsMenu);
-        SettingsMenu.UpdateSectionTabs(button.category);
+        if (button != null)
+            SettingsMenu.SetMod(button.category);
     }
 }

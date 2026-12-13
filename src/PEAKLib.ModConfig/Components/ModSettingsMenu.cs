@@ -16,8 +16,8 @@ internal class ModSettingsMenu : MonoBehaviour
 {
     private void OnEnable()
     {
-        if (ModTabs != null && ModTabs.selectedButton != null)
-            ModTabs.Select(ModTabs.selectedButton);
+        if (ModTabs != null)
+            ShowSettings();
     }
 
     internal static ModSettingsMenu Instance { get; private set; } = null!;
@@ -34,7 +34,7 @@ internal class ModSettingsMenu : MonoBehaviour
     private Coroutine? m_fadeInCoroutine;
 
     private string search = "";
-    private string selectedSection = "";
+    private string? selectedSection;
     private string selectedMod = "";
     public PeakHorizontalTabs SectionTabController { get; set; } = null!;
     public PeakHorizontalTabs ModTabController { get; set; } = null!;
@@ -52,26 +52,40 @@ internal class ModSettingsMenu : MonoBehaviour
 
     public void SetSearch(string query)
     {
-        search = query.ToLower();
-        ShowSettings(); // just to update the settings
+        search = query;
+        ShowSettings();
     }
 
     public void SetFilter(int value)
     {
-        // set all tabs to active that may have been disabled
-        SetAllTabsActive();
         FilterValue = value;
-        ShowSettings(); // just to update the settings
+        ShowSettings();
+    }
+
+    public void SetMod(string mod)
+    {
+        if (selectedMod == mod)
+            return;
+
+        selectedMod = mod;
+        selectedSection = null;
+        ShowSettings();
     }
 
     public void SetSection(string section)
     {
+        if (selectedSection == section)
+            return;
+
         selectedSection = section;
-        ShowSettings(); // just to update the settings
+        ShowSettings();
     }
 
-    public void ShowSettings()
+    private void ShowSettings()
     {
+        if (!isActiveAndEnabled)
+            return;
+
         if (m_fadeInCoroutine != null)
         {
             StopCoroutine(m_fadeInCoroutine);
@@ -79,7 +93,10 @@ internal class ModSettingsMenu : MonoBehaviour
         }
 
         foreach (SettingsUICell spawnedCell in m_spawnedCells)
+        {
+            spawnedCell.gameObject.SetActive(false);
             Destroy(spawnedCell.gameObject);
+        }
 
         m_spawnedCells.Clear();
         RefreshSettings();
@@ -87,22 +104,41 @@ internal class ModSettingsMenu : MonoBehaviour
         if (settings == null)
             return;
 
-        var isSearching = !string.IsNullOrEmpty(search);
+        var matches = settings
+            .Where(setting =>
+                setting is not IConditionalSetting conditional || conditional.ShouldShow()
+            )
+            .Where(MatchesFilter)
+            .Where(setting =>
+                setting.GetDisplayName().Contains(search, StringComparison.OrdinalIgnoreCase)
+            )
+            .ToLookup(setting => setting.GetCategory());
 
-        var listing = settings.Where(setting =>
-            setting is not IConditionalSetting conditionalSetting || conditionalSetting.ShouldShow()
-        );
+        // Resolve both selections before notifying TABS. Select also calls OnSelected
+        // when the current tab is reselected.
+        var mod = SelectVisibleTab(ModTabController, selectedMod, matches.Contains);
+        if (mod == null)
+        {
+            foreach (var tab in SectionTabController.Tabs)
+                tab.SetActive(false);
+            return;
+        }
 
-        // cull items not matching search
-        if (isSearching)
-            listing = listing.Where(setting =>
-                setting.GetDisplayName()?.ToLower()?.Contains(search) == true
-            );
+        if (selectedMod != mod.category)
+            selectedSection = null;
+        selectedMod = mod.category;
+        ModTabs.Select(mod);
 
-        if (!ShouldUseFilterResults(listing, out var beplisting))
+        var sections = matches[selectedMod].ToLookup(item => item.ConfigBase.Definition.Section);
+        UpdateSectionTabs(selectedMod);
+        var section = SelectVisibleTab(SectionTabController, selectedSection, sections.Contains);
+        if (section == null)
             return;
 
-        foreach (IBepInExProperty item in beplisting)
+        selectedSection = section.category;
+        SectionTabs.Select(section);
+
+        foreach (IBepInExProperty item in sections[selectedSection])
         {
             if (Templates.SettingsCellPrefab == null)
             {
@@ -116,11 +152,7 @@ internal class ModSettingsMenu : MonoBehaviour
                 continue;
             }
 
-            if (!string.IsNullOrEmpty(selectedSection)) //skip if selected section is empty/null
-            {
-                //update assigned value from configbase
-                item.RefreshValueFromConfig();
-            }
+            item.RefreshValueFromConfig();
 
             SettingsUICell component = Instantiate(Templates.SettingsCellPrefab, Content)
                 .GetComponent<SettingsUICell>();
@@ -146,180 +178,36 @@ internal class ModSettingsMenu : MonoBehaviour
         m_fadeInCoroutine = StartCoroutine(FadeInCells());
     }
 
-    private void SetAllTabsActive()
+    private bool MatchesFilter(IBepInExProperty setting)
     {
-        foreach (var tab in ModTabController.Tabs)
-            tab.SetActive(true);
-
-        foreach (var tab in SectionTabController.Tabs)
-            tab.SetActive(true);
+        int flag = setting switch
+        {
+            BepInExOffOn => 1,
+            BepInExString => 2,
+            BepInExInt or BepInExFloat or BepInExDouble => 4,
+            BepInExEnum => 8,
+            BepInExKeyPath or BepInExKeyCode => 16,
+            _ => 0,
+        };
+        return (FilterValue & flag) != 0;
     }
 
-    private bool ShouldUseFilterResults(
-        IEnumerable<IBepInExProperty> listing,
-        out IEnumerable<IBepInExProperty> outListing
+    private static ModdedTABSButton? SelectVisibleTab(
+        PeakHorizontalTabs controller,
+        string? current,
+        Func<string, bool> matches
     )
     {
-        // set to initially provided listing
-        outListing = listing;
-
-        // Filter set to nothing, refresh empty handed
-        if (FilterValue == 0)
+        GameObject? selected = null;
+        foreach (var tab in controller.Tabs)
         {
-            m_fadeInCoroutine = StartCoroutine(FadeInCells());
-            return false;
+            bool visible = matches(tab.name);
+            tab.SetActive(visible);
+            if (visible && (selected == null || tab.name == current))
+                selected = tab;
         }
 
-        // --- Filter Start
-
-        ModConfigPlugin.Log.LogDebug($"FilterValue: {FilterValue}");
-        // check filter flag values
-        var boolsEnabled = ((FilterValue & (1 << 0)) != 0);
-        var stringsEnabled = ((FilterValue & (1 << 1)) != 0);
-        var numbersEnabled = ((FilterValue & (1 << 2)) != 0);
-        var enumsEnabled = ((FilterValue & (1 << 3)) != 0);
-        var controlsEnabled = ((FilterValue & (1 << 4)) != 0);
-        ModConfigPlugin.Log.LogDebug(
-            $"bools:{boolsEnabled},strings:{stringsEnabled},numbers:{numbersEnabled},enums:{enumsEnabled},controls:{controlsEnabled}"
-        );
-
-        // cull items not matching each filter item
-        if (!boolsEnabled)
-            outListing = outListing.Where(setting =>
-                setting.ConfigBase.SettingType != typeof(bool)
-            );
-
-        // typeof(string) will include strings with acceptable values, so use BepInExString type instead
-        if (!stringsEnabled)
-            outListing = outListing.Where(setting => setting is not BepInExString);
-
-        System.Type[] nums = [typeof(int), typeof(float), typeof(double)];
-        if (!numbersEnabled)
-            outListing = outListing.Where(setting =>
-                !nums.Any(x => setting.ConfigBase.SettingType == x)
-            );
-
-        if (!enumsEnabled)
-            outListing = outListing.Where(setting => setting is not BepInExEnum);
-
-        if (!controlsEnabled)
-            outListing = outListing.Where(setting =>
-                setting is not BepInExKeyPath && setting.ConfigBase.SettingType != typeof(KeyCode)
-            );
-
-        // --- Filter End
-
-        // If full listing is empty, end here
-        if (!outListing.Any())
-        {
-            m_fadeInCoroutine = StartCoroutine(FadeInCells());
-            return false;
-        }
-
-        // get only the current mod's settings
-        var fullListing = outListing;
-        var thisModListing = fullListing.Where(b => b.GetCategory() == selectedMod);
-
-        // get section settings, don't update beplisting yet so we can compare this to it later
-        var thisSection = thisModListing.Where(setting =>
-            setting.ConfigBase.Definition.Section.Equals(
-                selectedSection,
-                StringComparison.InvariantCultureIgnoreCase
-            )
-        );
-
-        // get tabs that do not contain any settings
-        var TabsWithoutSetting = SectionTabController.Tabs.FindAll(x => 
-            !thisModListing.Any(bep => bep.ConfigBase.Definition.Section == x.name));
-
-        // only hide tabs if setting exists in any other tab
-        if (SectionTabController.Tabs.Count != TabsWithoutSetting.Count)
-        {
-            foreach (var tab in TabsWithoutSetting)
-                tab.SetActive(false);
-        }
-
-        // current section does not have any items
-        if (!thisSection.Any())
-        {
-            // try to select another section that contains filtered items
-            var newSection = SectionTabController.Tabs.FirstOrDefault(x =>
-                thisModListing.Any(bep => bep.ConfigBase.Definition.Section == x.name)
-            );
-            if (newSection != null)
-            {
-                // hide current tab
-                if (SectionTabController.TryGetTab(selectedSection, out GameObject currentTab))
-                    currentTab.SetActive(false);
-
-                ModConfigPlugin.Log.LogDebug($"Updating mod section to {newSection.name}");
-                SectionTabs.Select(newSection.GetComponent<ModdedTABSButton>());
-            }
-            else
-            {
-                var ModsWithSetting = ModTabController.Tabs.FindAll(x => fullListing.Any(bep => bep.GetCategory() == x.name));
-                var ModsWithoutSetting = ModTabController.Tabs.Where(x => !ModsWithSetting.Contains(x));
-                if (ModsWithSetting.Count == 0 || !ModTabController.TryGetTab(selectedMod, out GameObject currentMod))
-                    return false;
-
-                // last resort, try to select a mod that contains the setting
-                GameObject? newMod = null!;
-
-                var currentIndex = ModTabController.Tabs.IndexOf(currentMod);
-
-                // set to next closest tab to the left
-                if (ModsWithSetting.All(m => ModTabController.Tabs.IndexOf(m) < currentIndex))
-                {
-                    ModConfigPlugin.Log.LogDebug($"All tabs have a lower index than {currentIndex}");
-                    int nextIndex = 0; 
-                    foreach (var tab in ModsWithSetting)
-                    {
-                        int modIndex = ModTabController.Tabs.IndexOf(tab);
-                        ModConfigPlugin.Log.LogDebug($"{nextIndex} > {modIndex}");
-                        // get closest (highest) value to current index
-                        if (nextIndex < modIndex)
-                        {
-                            newMod = tab;
-                            nextIndex = modIndex;
-                        }
-                    }
-                }
-                else
-                {
-                    ModConfigPlugin.Log.LogDebug($"Finding next lowest index after {currentIndex}");
-                    // set to next closest tab to the right
-                    int nextIndex = ModTabController.Tabs.Count;
-                    foreach (var tab in ModsWithSetting)
-                    {
-                        int modIndex = ModTabController.Tabs.IndexOf(tab);
-                        ModConfigPlugin.Log.LogDebug($"{nextIndex} < {modIndex} && {modIndex} > {currentIndex}");
-                        // get lowest index above current index
-                        if (nextIndex > modIndex && modIndex > currentIndex) 
-                        {
-                            newMod = tab;
-                            nextIndex = modIndex;
-                        }
-                    }
-                }
-
-                if (newMod == null)
-                    return false;
-
-                // hide mods without setting
-                foreach(var mod in ModsWithoutSetting)
-                    mod.SetActive(false);
-
-                ModConfigPlugin.Log.LogDebug($"Updating selected mod to {newMod.name}");
-                ModTabs.Select(newMod.GetComponent<ModdedTABSButton>());
-            }
-
-            // do not continue with original ShowSettings, regardless of the above results
-            return false;
-        }
-
-        // return just this section
-        outListing = thisSection;
-        return true;
+        return selected?.GetComponent<ModdedTABSButton>();
     }
 
     private static string GetKeyValue(IBepInExProperty item)
@@ -433,31 +321,32 @@ internal class ModSettingsMenu : MonoBehaviour
         }
     }
 
-    public void UpdateSectionTabs(string modName)
+    private void UpdateSectionTabs(string modName)
     {
-        selectedMod = modName;
-        if (ModSectionNames.TryGetModSections(modName, out List<string> sections))
+        if (!ModSectionNames.TryGetModSections(modName, out var sections))
+            return;
+
+        var tabs = SectionTabController.Tabs;
+        if (tabs.Select(tab => tab.name).SequenceEqual(sections))
+            return;
+
+        SectionTabs.buttons.Clear();
+        // Empty section names are valid in BepInEx, but DeleteTab ignores them.
+        foreach (var tab in tabs)
         {
-            if (SectionTabController.Tabs.Count > 0)
-            {
-                //Remove existing tabs
-                for (int i = SectionTabController.Tabs.Count - 1; i >= 0; i--)
-                    SectionTabController.DeleteTab(SectionTabController.Tabs[i].name);
-            }
+            tab.SetActive(false);
+            Destroy(tab);
+        }
+        tabs.Clear();
 
-            List<ModdedTABSButton> sectionButtons = [];
-            foreach (string section in sections)
-            {
-                GameObject tab = SectionTabController.AddTab(section);
-                var sectionButton = tab.AddComponent<ModdedTABSButton>();
-                sectionButton.category = section;
-                sectionButton.text = tab.GetComponentInChildren<TextMeshProUGUI>();
-                sectionButton.SelectedGraphic = tab.transform.Find("Selected").gameObject;
-                sectionButtons.Add(sectionButton);
-            }
-
-            var sectionTab = sectionButtons[0].GetComponent<ModdedTABSButton>();
-            SectionTabs.Select(sectionTab);
+        foreach (string section in sections)
+        {
+            GameObject tab = SectionTabController.AddTab(section);
+            var button = tab.AddComponent<ModdedTABSButton>();
+            button.category = section;
+            button.text = tab.GetComponentInChildren<TextMeshProUGUI>();
+            button.SelectedGraphic = tab.transform.Find("Selected").gameObject;
+            SectionTabs.buttons.Add(button);
         }
     }
 
