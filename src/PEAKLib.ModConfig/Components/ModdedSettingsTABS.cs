@@ -1,4 +1,5 @@
-﻿using PEAKLib.Core;
+﻿using System.Linq;
+using PEAKLib.Core;
 using PEAKLib.UI;
 using PEAKLib.UI.Elements;
 using TMPro;
@@ -54,15 +55,45 @@ internal class ModdedSettingsTABS : TABS<ModdedTABSButton>
             button.text.fontSizeMax = 24;
             button.text.textWrappingMode = TextWrappingModes.NoWrap;
             button.text.overflowMode = TextOverflowModes.Ellipsis;
+            button.MatchCount = MenuAPI
+                .CreateText("0")
+                .SetFontSize(20)
+                .ParentTo(row.transform)
+                .ExpandToParent()
+                .SetOffsetMax(new(-12, 0))
+                .TextMesh;
+            button.MatchCount.alignment = TextAlignmentOptions.MidlineRight;
             buttons.Add(button);
         }
     }
 
-    internal void ScrollToSelection()
+    internal float ScrollPosition
+    {
+        get => scroll.verticalNormalizedPosition;
+        set => scroll.verticalNormalizedPosition = value;
+    }
+
+    internal void ShowResults(ILookup<string, IBepInExProperty> matches, bool showCounts)
+    {
+        foreach (var button in buttons)
+        {
+            if (!button.gameObject.activeSelf || button.MatchCount == null)
+                continue;
+
+            button.MatchCount.gameObject.SetActive(showCounts);
+            if (showCounts)
+                button.MatchCount.text = matches[button.category].Count().ToString();
+            button.text.rectTransform.offsetMax = new(showCounts ? -60 : -12, 0);
+        }
+
+        ScrollIntoView(selectedButton);
+    }
+
+    internal void ScrollIntoView(ModdedTABSButton button)
     {
         LayoutRebuilder.ForceRebuildLayoutImmediate(list.Content);
         scroll.StopMovement();
-        var row = (RectTransform)selectedButton.transform;
+        var row = (RectTransform)button.transform;
         float top = -row.anchoredPosition.y - row.rect.height * (1 - row.pivot.y);
         float bottom = top + row.rect.height;
         float height = list.RectTransform.rect.height;

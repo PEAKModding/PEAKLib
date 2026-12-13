@@ -4,10 +4,12 @@ using System.Collections.Generic;
 using System.Linq;
 using PEAKLib.ModConfig.SettingOptions;
 using PEAKLib.ModConfig.SettingOptions.SettingUI;
+using PEAKLib.UI;
 using PEAKLib.UI.Elements;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UI;
 using Zorro.Settings;
 
 namespace PEAKLib.ModConfig.Components;
@@ -19,7 +21,11 @@ internal class ModSettingsMenu : MonoBehaviour
     public ModdedSettingsTABS ModTabs { get; set; } = null!;
     public ModdedSettingsSectionTABS SectionTabs { get; set; } = null!;
 
-    public Transform Content { get; set; } = null!;
+    internal ScrollRect SettingsScroll = null!;
+    internal TMP_InputField SearchInput = null!;
+    internal GameObject ClearSearch = null!;
+    internal PeakText SectionLabel = null!;
+    private RectTransform Content => SettingsScroll.content;
 
     private List<IBepInExProperty>? settings;
 
@@ -27,6 +33,10 @@ internal class ModSettingsMenu : MonoBehaviour
 
     private Coroutine? m_fadeInCoroutine;
 
+    private readonly List<Setting> groupedSettings = [];
+    private Coroutine? pendingSearch;
+    private bool noResults;
+    private (string Mod, string? Section, float ModsY, float SettingsY)? beforeSearch;
     private SettingsSearch search = new("");
     private string? selectedSection;
     private string selectedMod = "";
@@ -43,10 +53,63 @@ internal class ModSettingsMenu : MonoBehaviour
         Instance = this;
     }
 
+    private void OnEnable()
+    {
+        // The component is initially added before the page builder wires up its controls.
+        if (ModTabs == null)
+            return;
+
+        ModConfigPlugin.ProcessModEntries();
+        ModTabs.SyncMods();
+        ShowSettings();
+    }
+
     public void SetSearch(string query)
     {
+        ClearSearch.SetActive(query.Length > 0);
         search = new SettingsSearch(query);
-        ShowSettings();
+        CancelPendingSearch();
+        if (search.IsEmpty)
+        {
+            ShowSettings(queryChanged: true);
+            return;
+        }
+
+        beforeSearch ??= (
+            selectedMod,
+            selectedSection,
+            ModTabs.ScrollPosition,
+            SettingsScroll.verticalNormalizedPosition
+        );
+        pendingSearch = StartCoroutine(ApplySearch());
+    }
+
+    private IEnumerator ApplySearch()
+    {
+        yield return new WaitForSecondsRealtime(0.15f);
+        pendingSearch = null;
+        ShowSettings(queryChanged: true);
+    }
+
+    private void CancelPendingSearch()
+    {
+        if (pendingSearch == null)
+            return;
+
+        StopCoroutine(pendingSearch);
+        pendingSearch = null;
+    }
+
+    private void OnDisable()
+    {
+        CancelPendingSearch();
+        StopTrackingEdits();
+        if (SearchInput == null)
+            return;
+
+        SearchInput.SetTextWithoutNotify("");
+        ClearSearch.SetActive(false);
+        search = new SettingsSearch("");
     }
 
     public void SetFilter(int value)
@@ -74,25 +137,37 @@ internal class ModSettingsMenu : MonoBehaviour
         ShowSettings();
     }
 
-    internal void ShowSettings()
+    private void OnResultEdited(Setting setting)
+    {
+        if (setting is IBepInExProperty item)
+            selectedSection = item.ConfigBase.Definition.Section;
+    }
+
+    private void StopTrackingEdits()
+    {
+        foreach (var setting in groupedSettings)
+            setting.UnregisterListener(OnResultEdited);
+        groupedSettings.Clear();
+    }
+
+    private void ShowSettings(bool queryChanged = false)
     {
         if (!isActiveAndEnabled)
             return;
 
-        if (m_fadeInCoroutine != null)
+        CancelPendingSearch();
+        // Clearing a query keeps the current mod, including one selected automatically.
+        // Only an empty result list has no current selection to keep.
+        var restore = search.IsEmpty && noResults ? beforeSearch : null;
+        if (search.IsEmpty)
+            beforeSearch = null;
+        if (restore is { } saved)
         {
-            StopCoroutine(m_fadeInCoroutine);
-            m_fadeInCoroutine = null;
+            selectedMod = saved.Mod;
+            selectedSection = saved.Section;
         }
 
-        foreach (SettingsUICell spawnedCell in m_spawnedCells)
-        {
-            spawnedCell.gameObject.SetActive(false);
-            Destroy(spawnedCell.gameObject);
-        }
-
-        m_spawnedCells.Clear();
-        RefreshSettings();
+        bool settingsReloaded = RefreshSettings();
 
         if (settings == null)
             return;
@@ -105,39 +180,114 @@ internal class ModSettingsMenu : MonoBehaviour
             .Where(search.Matches)
             .ToLookup(setting => setting.GetCategory());
 
-        // Resolve both selections before notifying TABS. Select also calls OnSelected
-        // when the current tab is reselected.
+        // Assign each selection before calling Select, which always fires OnSelected.
         var mod = SelectVisibleTab(ModTabs.buttons, selectedMod, matches.Contains);
+        bool browse = mod != null && search.MatchesMod(matches[mod.category].First());
+        noResults = mod == null;
+        if (mod != null)
+        {
+            bool samePage = selectedMod == mod.category && SectionTabController.gameObject.activeSelf;
+            if (selectedMod != mod.category)
+                selectedSection = null;
+            selectedMod = mod.category;
+            ModTabs.Select(mod);
+            ModTabs.ShowResults(matches, showCounts: !search.IsEmpty);
+
+            // A mod-name query only changes the sidebar. Keep controls and scroll position intact.
+            if (queryChanged && browse && samePage && !settingsReloaded)
+                return;
+        }
+
+        ClearSettingsContent();
+        SectionLabel.gameObject.SetActive(mod != null);
+        SectionTabController.gameObject.SetActive(browse);
         if (mod == null)
         {
-            foreach (var tab in SectionTabController.Tabs)
-                tab.SetActive(false);
+            AddHeading(FilterValue == 0 ? "Select a setting type" : "No matching settings");
             return;
         }
 
-        if (selectedMod != mod.category)
-            selectedSection = null;
-        selectedMod = mod.category;
-        ModTabs.Select(mod);
-        ModTabs.ScrollToSelection();
+        SectionLabel.TextMesh.text = browse ? "SECTIONS" : mod.category;
 
         var sections = matches[selectedMod].ToLookup(item => item.ConfigBase.Definition.Section);
-        UpdateSectionTabs(selectedMod);
-        var section = SelectVisibleTab(SectionTabs.buttons, selectedSection, sections.Contains);
-        if (section == null)
-            return;
-
-        selectedSection = section.category;
-        SectionTabs.Select(section);
-
-        foreach (IBepInExProperty item in sections[selectedSection])
+        if (browse)
         {
-            if (Templates.SettingsCellPrefab == null)
-            {
-                ModConfigPlugin.Log.LogError("SettingsCellPrefab has not been loaded.");
+            UpdateSectionTabs(selectedMod);
+            var section = SelectVisibleTab(SectionTabs.buttons, selectedSection, sections.Contains);
+            if (section == null)
                 return;
-            }
 
+            selectedSection = section.category;
+            SectionTabs.Select(section);
+            SectionTabs.ScrollIntoView(section);
+            AddSettings(sections[selectedSection]);
+            if (search.IsEmpty)
+                m_fadeInCoroutine = StartCoroutine(FadeInCells());
+        }
+        else
+        {
+            // Prefer the current section when it matched, otherwise open the first hit on clear.
+            if (selectedSection == null || !sections.Contains(selectedSection))
+                selectedSection = sections.First().Key;
+            foreach (var group in sections)
+            {
+                AddHeading(group.Key);
+                AddSettings(group, trackEdits: true);
+            }
+        }
+
+        InputBindingSettingUI.RefreshDuplicates();
+        if (restore is { } previous && previous.Mod == selectedMod)
+        {
+            ModTabs.ScrollPosition = previous.ModsY;
+            if (previous.Section == selectedSection)
+            {
+                LayoutRebuilder.ForceRebuildLayoutImmediate(Content);
+                SettingsScroll.verticalNormalizedPosition = previous.SettingsY;
+            }
+        }
+    }
+
+    private void ClearSettingsContent()
+    {
+        StopTrackingEdits();
+        if (m_fadeInCoroutine != null)
+        {
+            StopCoroutine(m_fadeInCoroutine);
+            m_fadeInCoroutine = null;
+        }
+
+        // Remove section headings as well as the cells. Destroy runs at the end of the frame.
+        foreach (Transform child in Content)
+        {
+            child.gameObject.SetActive(false);
+            Destroy(child.gameObject);
+        }
+
+        m_spawnedCells.Clear();
+
+        SettingsScroll.StopMovement();
+        Content.anchoredPosition = Vector2.zero;
+    }
+
+    private void AddHeading(string title)
+    {
+        var heading = MenuAPI.CreateText(title).SetFontSize(28).ParentTo(Content);
+        heading.TextMesh.textWrappingMode = TextWrappingModes.NoWrap;
+        heading.TextMesh.overflowMode = TextOverflowModes.Ellipsis;
+        heading.TextMesh.alignment = TextAlignmentOptions.MidlineLeft;
+    }
+
+    private void AddSettings(IEnumerable<IBepInExProperty> items, bool trackEdits = false)
+    {
+        if (Templates.SettingsCellPrefab == null)
+        {
+            ModConfigPlugin.Log.LogError("SettingsCellPrefab has not been loaded.");
+            return;
+        }
+
+        foreach (var item in items)
+        {
             if (item is not Setting setting)
             {
                 ModConfigPlugin.Log.LogError("Invalid IExposedSetting");
@@ -156,18 +306,25 @@ internal class ModSettingsMenu : MonoBehaviour
             #region temporary fix
             component.m_text.text = item.GetDisplayName();
             component.m_canvasGroup = component.GetComponent<CanvasGroup>();
-            component.m_canvasGroup.alpha = 0f;
+            component.m_canvasGroup.alpha = search.IsEmpty ? 0f : 1f;
 
             Instantiate(setting.GetSettingUICell(), component.m_settingsContentParent)
                 .GetComponent<SettingInputUICell>()
                 .Setup(setting, GameHandler.Instance.SettingsHandler);
             #endregion
+
+            if (trackEdits)
+            {
+                setting.RegisterListener(OnResultEdited);
+                groupedSettings.Add(setting);
+
+                // DEFAULT and CLEAR can write directly to the config without raising
+                // the setting's normal change event.
+                var controls = component.m_settingsContentParent;
+                foreach (var button in controls.GetComponentsInChildren<PeakMenuButton>())
+                    button.OnClick(() => OnResultEdited(setting));
+            }
         }
-
-        // get duplicate bindings
-        InputBindingSettingUI.RefreshDuplicates();
-
-        m_fadeInCoroutine = StartCoroutine(FadeInCells());
     }
 
     private bool MatchesFilter(IBepInExProperty setting)
@@ -295,22 +452,24 @@ internal class ModSettingsMenu : MonoBehaviour
         return matchingControls;
     }
 
-    public void RefreshSettings()
+    private bool RefreshSettings()
     {
-        if (GameHandler.Instance != null)
+        if (GameHandler.Instance == null)
         {
-            // remove settings with dead (null) plugin instances, fixes autoreload plugins with duplicate settings issue
-            var deadSettings = GameHandler.Instance.SettingsHandler.GetSettingsThatImplements<IBepInExProperty>().FindAll(x => x.Pluginfo.Instance == null).Cast<Setting>();
-            if (deadSettings.Any())
-            {
-                GameHandler.Instance.SettingsHandler.settings.RemoveAll(x => deadSettings.Contains(x));
-                // get fresh config items
-                ModConfigPlugin.ProcessModEntries();
-            }
-            
-
-            settings = GameHandler.Instance.SettingsHandler.GetSettingsThatImplements<IBepInExProperty>();
+            settings = null;
+            return false;
         }
+
+        // After a plugin reload the visible cells can still reference the old settings.
+        var handler = GameHandler.Instance.SettingsHandler;
+        int removed = handler.settings.RemoveAll(setting =>
+            setting is IBepInExProperty item && item.Pluginfo.Instance == null
+        );
+        if (removed > 0)
+            ModConfigPlugin.ProcessModEntries();
+
+        settings = handler.GetSettingsThatImplements<IBepInExProperty>();
+        return removed > 0;
     }
 
     private void UpdateSectionTabs(string modName)

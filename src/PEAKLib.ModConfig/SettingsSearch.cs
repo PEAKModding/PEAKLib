@@ -18,7 +18,11 @@ internal sealed class SettingsSearch
 
     public bool IsEmpty => terms.Length == 0;
 
-    public bool Matches(IBepInExProperty setting)
+    public bool MatchesMod(IBepInExProperty setting) => Matches(setting, modOnly: true);
+
+    public bool Matches(IBepInExProperty setting) => Matches(setting, modOnly: false);
+
+    private bool Matches(IBepInExProperty setting, bool modOnly)
     {
         if (IsEmpty)
             return true;
@@ -26,9 +30,9 @@ internal sealed class SettingsSearch
         var definition = setting.ConfigBase.Definition;
         var mod = Compact(setting.Pluginfo.Metadata.Name);
         var category = Compact(setting.GetCategory());
-        var section = Compact(definition.Section);
-        var key = Compact(definition.Key);
-        var display = Compact(setting.GetDisplayName());
+        var section = modOnly ? "" : Compact(definition.Section);
+        var key = modOnly ? "" : Compact(definition.Key);
+        var display = modOnly ? "" : Compact(setting.GetDisplayName());
 
         // Terms can match different fields, but must all describe this same setting.
         foreach (var term in terms)
