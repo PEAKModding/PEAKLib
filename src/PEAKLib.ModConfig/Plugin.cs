@@ -92,12 +92,6 @@ public partial class ModConfigPlugin : BaseUnityPlugin
             if (mainMenuHandler != null) // we are on main menu, create a background
                 modSettingsPage.CreateBackground(new Color(0, 0, 0, 0.8667f));
 
-            modSettingsPage.SetOnOpen(() =>
-            {
-                //Double check if any config items have been created since initialization
-                ProcessModEntries();
-            });
-
             var headerContainer = new GameObject("Header")
                 .ParentTo(modSettingsPage)
                 .AddComponent<PeakElement>()
@@ -157,66 +151,69 @@ public partial class ModConfigPlugin : BaseUnityPlugin
                 .ParentTo(modSettingsPage)
                 .SetPosition(new Vector2(65f, -190f));
 
-            var textInput = MenuAPI
+            settingsMenu.SearchInput = MenuAPI
                 .CreateTextInput("SearchInput")
                 .ParentTo(modSettingsPage)
-                .SetSize(new Vector2(300, 70))
-                .SetPosition(new Vector2(215, -275))
+                .SetSize(new Vector2(320, 70))
+                .SetPosition(new Vector2(225, -275))
                 .SetPlaceholder("Search here")
-                .OnValueChanged(settingsMenu.SetSearch);
+                .OnValueChanged(settingsMenu.SetSearch)
+                .InputField;
+
+            var clearSearch = MenuAPI
+                .CreateMenuButton("ClearSearch")
+                .ParentTo(modSettingsPage)
+                .SetText("CLEAR")
+                .SetColor(Color.slateBlue)
+                .SetSize(new(100, 40))
+                .SetPosition(new(335, -215))
+                .OnClick(() => settingsMenu.SearchInput.text = "");
+            clearSearch.Text.fontSizeMin = 16;
+            clearSearch.Text.fontSizeMax = 22;
+            settingsMenu.ClearSearch = clearSearch.gameObject;
+            settingsMenu.ClearSearch.SetActive(false);
 
             modSettingsPage.SetBackButton(backButton.GetComponent<Button>()); // sadly backButton.Button doesn't work cause Awake have not being called yet
 
-            var horizontalTabs = new GameObject("TABS")
-                .ParentTo(content)
-                .AddComponent<PeakHorizontalTabs>();
-            // PeakHorizontalTabs already uses vanilla's top stretch anchors and 40-unit height.
-            // Inset only the left edge for the label; keep the right edge inside Content.
-            horizontalTabs.RectTransform.offsetMin = new Vector2(110f, -40f);
-            horizontalTabs.RectTransform.offsetMax = Vector2.zero;
+            var modList = MenuAPI
+                .CreateScrollableContent("ModList")
+                .ParentTo(modSettingsPage)
+                .SetAnchorMin(Vector2.zero)
+                .SetAnchorMax(Vector2.up)
+                .SetOffsetMin(new(65f, 31f))
+                .SetOffsetMax(new(385f, -325f));
+            settingsMenu.ModTabs = modList.gameObject.AddComponent<ModdedSettingsTABS>();
+            settingsMenu.ModTabs.SettingsMenu = settingsMenu;
 
-            var modTabsLabel = MenuAPI.CreateText("MODS").ParentTo(content).SetPosition(new(4, 10));
-
-            var sectionTabsLabel = MenuAPI
+            settingsMenu.SectionLabel = MenuAPI
                 .CreateText("SECTIONS")
                 .ParentTo(content)
-                .SetPosition(new(4, -50));
+                .SetAnchorMax(Vector2.one)
+                .SetOffsetMin(new(4, -40))
+                .SetOffsetMax(new(0, 5));
+            settingsMenu.SectionLabel.TextMesh.alignment = TextAlignmentOptions.MidlineLeft;
+            settingsMenu.SectionLabel.TextMesh.enableAutoSizing = true;
+            settingsMenu.SectionLabel.TextMesh.fontSizeMax = 36;
+            settingsMenu.SectionLabel.TextMesh.fontSizeMin = 18;
 
             var sectionTabs = new GameObject("SectionTabs")
                 .ParentTo(content)
                 .AddComponent<PeakHorizontalTabs>();
-            sectionTabs.RectTransform.offsetMin = new Vector2(175f, -95f);
-            sectionTabs.RectTransform.offsetMax = new Vector2(0, -55f);
-
-            var moddedSettingsTABS = horizontalTabs.gameObject.AddComponent<ModdedSettingsTABS>();
-            moddedSettingsTABS.SettingsMenu = settingsMenu;
+            sectionTabs.RectTransform.offsetMin = new Vector2(175f, -40f);
+            sectionTabs.RectTransform.offsetMax = Vector2.zero;
 
             var modSectionTABS = sectionTabs.gameObject.AddComponent<ModdedSettingsSectionTABS>();
             modSectionTABS.SettingsMenu = settingsMenu;
-            settingsMenu.ModTabController = horizontalTabs;
             settingsMenu.SectionTabController = sectionTabs;
 
             var tabContent = MenuAPI
                 .CreateScrollableContent("TabContent")
                 .ParentTo(content)
                 .ExpandToParent()
-                // Vanilla's settings parent reserves 61.85 units above the list;
-                // round to 62 and add 55 for our extra section tab row.
-                .SetOffsetMax(new Vector2(0, -117f));
+                .SetOffsetMax(new Vector2(0, -62f));
 
-            settingsMenu.Content = tabContent.Content;
-            settingsMenu.ModTabs = moddedSettingsTABS;
+            settingsMenu.SettingsScroll = tabContent.GetComponent<ScrollRect>();
             settingsMenu.SectionTabs = modSectionTABS;
-
-            foreach (var mod in ModSectionNames.SectionNames)
-            {
-                var modName = mod.ModName;
-                var tabButton = horizontalTabs.AddTab(modName);
-                var moddedButton = tabButton.AddComponent<ModdedTABSButton>();
-                moddedButton.category = modName;
-                moddedButton.text = tabButton.GetComponentInChildren<TextMeshProUGUI>();
-                moddedButton.SelectedGraphic = tabButton.transform.Find("Selected").gameObject;
-            }
 
             var modSettingsButton = MenuAPI
                 .CreatePauseMenuButton("MOD SETTINGS")
@@ -226,7 +223,7 @@ public partial class ModConfigPlugin : BaseUnityPlugin
                 .OnClick(() =>
                 {
                     // reset filter view to includ everything
-                    ModSettingsMenu.Instance.FilterDropdown.Dropdown.value = 31;
+                    ModSettingsMenu.Instance.FilterDropdown.SetInitialValue(31);
                     ModSettingsMenu.Instance.FilterValue = 31;
                     // set parent to settings menu
                     ModSettingsMenu.Instance.MainPage.SetParentPage(settingsParent);
@@ -265,7 +262,7 @@ public partial class ModConfigPlugin : BaseUnityPlugin
                 .OnClick(() =>
                 {
                     // set filter view to controls only and open settings
-                    ModSettingsMenu.Instance.FilterDropdown.Dropdown.value = 16;
+                    ModSettingsMenu.Instance.FilterDropdown.SetInitialValue(16);
                     ModSettingsMenu.Instance.FilterValue = 16;
                     ModSettingsMenu.Instance.MainPage.SetParentPage(controlsParent);
                     pauseMenuHandler?.TransistionToPage(
